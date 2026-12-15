@@ -282,13 +282,14 @@ export class WhatsAppClient {
           );
         } else if (this.shouldReconnect) {
           this.state = 'disconnected';
-          console.error(`[whatsapp-mcp] Disconnected (${this.lastError}). Reconnecting in 3s...`);
+          const delayMs = statusCode === DisconnectReason.restartRequired ? 500 : 3000;
+          console.error(`[whatsapp-mcp] Disconnected (${this.lastError}). Reconnecting in ${delayMs}ms...`);
           this.reconnectTimer = setTimeout(() => {
             this.connect(onQr).catch((err) => {
               this.lastError = String(err);
               console.error('[whatsapp-mcp] Reconnect failed:', err);
             });
-          }, 3000);
+          }, delayMs);
         } else {
           this.state = 'disconnected';
         }
@@ -343,16 +344,8 @@ export class WhatsAppClient {
       throw new Error('Already paired. Tap Reset Old Session & Re-Pair if you want to link a new phone.');
     }
 
-    // Always start a fresh socket handshake so the pairing code is bound to an active session.
-    if (this.sock) {
-      this.shouldReconnect = false;
-      try {
-        this.sock.end(undefined);
-      } catch {
-        // ignore
-      }
-      this.sock = null;
-    }
+    // If not connected (e.g. previous pairing attempt failed or logged out), clear stale unregistered auth cleanly.
+    this.resetAuth();
 
     await new Promise<void>((resolve, reject) => {
       let settled = false;
