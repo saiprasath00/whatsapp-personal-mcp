@@ -4,6 +4,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import QRCode from 'qrcode';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { WhatsAppClient } from './whatsapp.js';
@@ -77,12 +78,16 @@ function renderPairPage(): string {
     <button onclick="pair(false)">Get 8-Digit Pairing Code</button>
     <button class="secondary" onclick="pair(true)">Reset Old Session &amp; Re-Pair New Phone</button>
     <div id="codeBox" class="code" style="display:none"></div>
+    <div id="qrWrap" style="display:none; text-align:center; margin-top:14px;">
+      <p style="font-size:13px; color:#9aa7b8;">Or scan this QR directly in WhatsApp &rarr; Linked Devices:</p>
+      <img id="qrImg" style="background:#fff; padding:10px; border-radius:10px; width:240px; height:240px;" />
+    </div>
   </div>
   <div class="card">
     <h3>Live Status &amp; Encrypted Backup</h3>
-    <button class="secondary" onclick="refreshStatus()">Refresh Status</button>
+    <button class="secondary" onclick="refreshStatus()">Refresh Status / Load QR</button>
     <button class="secondary" onclick="backupNow()">Sync Encrypted Backup Now</button>
-    <pre id="status">Enter token and tap Refresh Status.</pre>
+    <pre id="status">Enter token and tap Refresh Status / Load QR.</pre>
   </div>
   <script>
     const tokenEl = document.getElementById('token');
@@ -93,7 +98,22 @@ function renderPairPage(): string {
     async function refreshStatus() {
       const token = tokenEl.value.trim();
       const res = await fetch('/api/status', { headers: { Authorization: 'Bearer ' + token } });
-      document.getElementById('status').textContent = await res.text();
+      const text = await res.text();
+      try {
+        const data = JSON.parse(text);
+        const qrWrap = document.getElementById('qrWrap');
+        const qrImg = document.getElementById('qrImg');
+        if (data.qrDataUrl && data.state === 'qr_ready') {
+          qrImg.src = data.qrDataUrl;
+          qrWrap.style.display = 'block';
+        } else {
+          qrWrap.style.display = 'none';
+        }
+        const { qrDataUrl, latestQr, ...clean } = data;
+        document.getElementById('status').textContent = JSON.stringify(clean, null, 2);
+      } catch {
+        document.getElementById('status').textContent = text;
+      }
     }
 
     async function backupNow() {
@@ -209,8 +229,12 @@ async function main(): Promise<void> {
       }
 
       if (url.pathname === '/api/status' && req.method === 'GET') {
+        const status = wa.getStatus();
+        const qrDataUrl = status.latestQr
+          ? await QRCode.toDataURL(status.latestQr, { width: 260, margin: 1 })
+          : null;
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify(wa.getStatus(), null, 2));
+        res.end(JSON.stringify({ ...status, qrDataUrl }, null, 2));
         return;
       }
 

@@ -1,6 +1,7 @@
 // TypeScript | whatsapp.ts | Node >= 22.5 (Windows / Linux / Android Termux) | Baileys Multi-Device WhatsApp client with personal, business, group, and sticker support
 
 import makeWASocket, {
+  Browsers,
   DisconnectReason,
   downloadMediaMessage,
   fetchLatestBaileysVersion,
@@ -244,7 +245,7 @@ export class WhatsAppClient {
       auth: state,
       logger: this.logger,
       printQRInTerminal: false,
-      browser: ['Muse Personal MCP', 'Chrome', '128.0.0'],
+      browser: Browsers.ubuntu('Chrome'),
       syncFullHistory: false,
       markOnlineOnConnect: false,
       generateHighQualityLinkPreview: false,
@@ -333,25 +334,56 @@ export class WhatsAppClient {
   }
 
   public async requestPairingCode(phoneNumber: string): Promise<string> {
-    const digits = phoneNumber.replace(/[^\d]/g, '');
+    const digits = phoneNumber.replace(/[^\d]/g, '').replace(/^0+/, '');
     if (digits.length < 8) {
-      throw new Error('Provide a full phone number with country code (digits only, no +).');
+      throw new Error('Provide a full phone number with country code (digits only, no + or leading 0).');
     }
 
-    if (!this.sock) {
-      await this.connect();
+    if (this.sock?.authState.creds.registered && this.state === 'connected') {
+      throw new Error('Already paired. Tap Reset Old Session & Re-Pair if you want to link a new phone.');
     }
+
+    // Always start a fresh socket handshake so the pairing code is bound to an active session.
+    if (this.sock) {
+      this.shouldReconnect = false;
+      try {
+        this.sock.end(undefined);
+      } catch {
+        // ignore
+      }
+      this.sock = null;
+    }
+
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          resolve();
+        }
+      }, 6000);
+
+      this.connect(() => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve();
+        }
+      }).catch((err) => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          reject(err);
+        }
+      });
+    });
+
     if (!this.sock) {
       throw new Error('Socket failed to initialize.');
     }
-    if (this.sock.authState.creds.registered) {
-      throw new Error('Already paired. Clear .auth/ first if you want to pair a new session.');
-    }
 
-    // Wait briefly for socket handshake before requesting pairing code.
-    await new Promise((r) => setTimeout(r, 1500));
-    const code = await this.sock.requestPairingCode(digits);
-    return code;
+    const rawCode = await this.sock.requestPairingCode(digits);
+    return rawCode.match(/.{1,4}/g)?.join('-') ?? rawCode;
   }
 
   public resetAuth(): void {
