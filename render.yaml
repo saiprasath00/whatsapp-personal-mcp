@@ -16,6 +16,6 @@ services:
       - key: HF_TOKEN
         sync: false
       - key: HF_DATASET_REPO
-        value: "Saiprasath00/whatsapp-mcp-state"
+        sync: false
       - key: BACKUP_PASSPHRASE
         sync: false
