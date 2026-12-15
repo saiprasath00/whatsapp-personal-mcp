@@ -378,11 +378,12 @@ export class WhatsAppClient {
       });
     });
 
-    if (!this.sock) {
+    const activeSock = this.sock as WASocket | null;
+    if (!activeSock) {
       throw new Error('Socket failed to initialize.');
     }
 
-    const rawCode = await this.sock.requestPairingCode(digits);
+    const rawCode = await activeSock.requestPairingCode(digits);
     return rawCode.match(/.{1,4}/g)?.join('-') ?? rawCode;
   }
 
