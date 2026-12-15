@@ -210,7 +210,7 @@ async function main(): Promise<void> {
       if (url.pathname === '/health' && req.method === 'GET') {
         const status = wa.getStatus();
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: true, state: status.state, baileys: '7.2.2' }));
+        res.end(JSON.stringify({ ok: true, state: status.state, baileys: '7.2.2', backup: 'utf8' }));
         return;
       }
 

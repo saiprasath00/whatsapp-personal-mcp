@@ -111,7 +111,7 @@ export class EncryptedHfBackup {
   constructor(cfg: BackupConfig) {
     this.cfg = {
       ...cfg,
-      remotePath: cfg.remotePath || 'state.enc',
+      remotePath: cfg.remotePath || 'state.enc.txt',
     };
   }
 
@@ -147,7 +147,8 @@ export class EncryptedHfBackup {
       throw new Error(`HF restore failed (${res.status}): ${await res.text()}`);
     }
 
-    const blob = Buffer.from(await res.arrayBuffer());
+    const rawText = (await res.text()).trim();
+    const blob = Buffer.from(rawText, 'base64');
     const plaintext = decryptBuffer(blob, this.cfg.passphrase);
     const bundle = JSON.parse(plaintext.toString('utf8')) as StateBundle;
 
@@ -195,8 +196,10 @@ export class EncryptedHfBackup {
       }
 
       const encrypted = encryptBuffer(plaintext, this.cfg.passphrase);
+      // Store as pure ASCII base64 text so Hugging Face Hub accepts it without Xet/LFS binary rules.
+      const asciiBase64 = encrypted.toString('base64');
 
-      // Hugging Face Hub NDJSON commit API (uploads encrypted base64 blob directly)
+      // Hugging Face Hub NDJSON commit API
       const ndjson = [
         JSON.stringify({
           key: 'header',
@@ -205,9 +208,9 @@ export class EncryptedHfBackup {
         JSON.stringify({
           key: 'file',
           value: {
-            content: encrypted.toString('base64'),
+            content: asciiBase64,
             path: this.cfg.remotePath,
-            encoding: 'base64',
+            encoding: 'utf-8',
           },
         }),
       ].join('\n');
