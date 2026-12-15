@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: whatsapp-personal-mcp
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: PORT
+        value: "7860"
+      - key: HOST
+        value: "0.0.0.0"
+      - key: MCP_TRANSPORT
+        value: "http"
+      - key: MCP_AUTH_TOKEN
+        sync: false
+      - key: HF_TOKEN
+        sync: false
+      - key: HF_DATASET_REPO
+        value: "Saiprasath00/whatsapp-mcp-state"
+      - key: BACKUP_PASSPHRASE
+        sync: false
