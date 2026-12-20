@@ -675,6 +675,83 @@ export class WhatsAppClient {
     return { messageId, chatJid: jid, stickerId: savedRecord.id };
   }
 
+  public async sendMedia(input: {
+    target: string;
+    mediaType: 'image' | 'video' | 'audio' | 'document';
+    url?: string;
+    filePath?: string;
+    base64Data?: string;
+    caption?: string;
+    mimeType?: string;
+    fileName?: string;
+    ptt?: boolean;
+    replyToMessageId?: string;
+  }): Promise<{ messageId: string; chatJid: string; mediaType: string }> {
+    const sock = this.requireConnected();
+    const jid = normalizeTargetJid(input.target);
+
+    let buffer: Buffer;
+    let inferredName = input.fileName || '';
+    if (input.url) {
+      const res = await fetch(input.url, { redirect: 'follow' });
+      if (!res.ok) throw new Error(`Failed to fetch media URL (${res.status}): ${input.url}`);
+      buffer = Buffer.from(await res.arrayBuffer());
+      if (!inferredName) {
+        inferredName = path.basename(new URL(input.url).pathname) || `media.${input.mediaType}`;
+      }
+    } else if (input.filePath) {
+      const resolved = path.resolve(input.filePath);
+      if (!fs.existsSync(resolved)) throw new Error(`File not found: ${resolved}`);
+      buffer = fs.readFileSync(resolved);
+      if (!inferredName) inferredName = path.basename(resolved);
+    } else if (input.base64Data) {
+      const cleaned = input.base64Data.replace(/^data:[^;]+;base64,/, '');
+      buffer = Buffer.from(cleaned, 'base64');
+      if (!inferredName) inferredName = `media.${input.mediaType}`;
+    } else {
+      throw new Error('Provide one of url, filePath, or base64Data.');
+    }
+
+    const quoted = input.replyToMessageId ? this.rawMessageCache.get(input.replyToMessageId) : undefined;
+    let payload: Parameters<WASocket['sendMessage']>[1];
+    if (input.mediaType === 'image') {
+      payload = { image: buffer, caption: input.caption, mimetype: input.mimeType };
+    } else if (input.mediaType === 'video') {
+      payload = { video: buffer, caption: input.caption, mimetype: input.mimeType || 'video/mp4' };
+    } else if (input.mediaType === 'audio') {
+      payload = {
+        audio: buffer,
+        mimetype: input.mimeType || 'audio/mp4',
+        ptt: Boolean(input.ptt),
+      };
+    } else {
+      payload = {
+        document: buffer,
+        mimetype: input.mimeType || 'application/octet-stream',
+        fileName: inferredName || 'file',
+        caption: input.caption,
+      };
+    }
+
+    const sent = await sock.sendMessage(jid, payload, quoted ? { quoted } : undefined);
+    const messageId = sent?.key.id || `local_media_${Date.now()}`;
+
+    this.store.saveMessage({
+      id: messageId,
+      chat_jid: jid,
+      sender_jid: sock.user?.id ? jidNormalizedUser(sock.user.id) : 'me',
+      sender_name: 'Me',
+      from_me: 1,
+      timestamp: Date.now(),
+      message_type: input.mediaType,
+      text: input.caption || `[${input.mediaType}]`,
+      quoted_id: input.replyToMessageId ?? null,
+      sticker_id: null,
+    });
+
+    return { messageId, chatJid: jid, mediaType: input.mediaType };
+  }
+
   public async getGroupInfo(groupJid: string): Promise<{
     jid: string;
     subject: string;

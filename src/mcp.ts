@@ -236,6 +236,29 @@ export function createWhatsAppMcpServer(wa: WhatsAppClient, backup?: EncryptedHf
   );
 
   server.tool(
+    'send_media',
+    'Send an image, video, audio/voice note, or document to a personal, business, or group WhatsApp chat from a URL, local filePath, or base64Data.',
+    {
+      target: z.string().describe('Phone number with country code or JID (...@s.whatsapp.net or ...@g.us).'),
+      mediaType: z.enum(['image', 'video', 'audio', 'document']),
+      url: z.string().url().optional().describe('Public HTTPS URL of the image/video/audio/file to send.'),
+      filePath: z.string().optional().describe('Local file path on the server.'),
+      base64Data: z.string().optional().describe('Base64-encoded file bytes.'),
+      caption: z.string().optional(),
+      mimeType: z.string().optional(),
+      fileName: z.string().optional(),
+      ptt: z.boolean().optional().describe('For audio: true to send as a WhatsApp voice note.'),
+      replyToMessageId: z.string().optional(),
+    },
+    async (args) => {
+      const result = await wa.sendMedia(args);
+      return {
+        content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
+      };
+    }
+  );
+
+  server.tool(
     'get_group_info',
     'Fetch live metadata for a WhatsApp group (subject, description, participants, admins).',
     {
