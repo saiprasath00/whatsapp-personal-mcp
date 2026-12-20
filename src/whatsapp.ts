@@ -207,11 +207,13 @@ export class WhatsAppClient {
   private readonly logger = pino({ level: 'silent' });
   public readonly authDir: string;
   public readonly store: LocalStore;
+  private onConnectedCallback?: () => void;
 
-  constructor(options: { authDir: string; dataDir: string }) {
+  constructor(options: { authDir: string; dataDir: string; onConnected?: () => void }) {
     this.authDir = path.resolve(options.authDir);
     fs.mkdirSync(this.authDir, { recursive: true });
     this.store = new LocalStore(options.dataDir);
+    this.onConnectedCallback = options.onConnected;
   }
 
   public getStatus(): WhatsAppStatus {
@@ -269,6 +271,13 @@ export class WhatsAppClient {
         this.latestQr = null;
         this.lastError = null;
         console.error(`[whatsapp-mcp] Connected as ${sock.user?.id || 'unknown'}`);
+        if (this.onConnectedCallback) {
+          this.onConnectedCallback();
+        }
+        // Subscribe to updates for any known channels in SQLite
+        for (const ch of this.store.listChats({ type: 'channel', limit: 50 })) {
+          sock.subscribeNewsletterUpdates(ch.jid).catch(() => {});
+        }
       } else if (connection === 'close') {
         const statusCode = (lastDisconnect?.error as Boom | undefined)?.output?.statusCode;
         const loggedOut = statusCode === DisconnectReason.loggedOut;
@@ -715,6 +724,134 @@ export class WhatsAppClient {
       isBusiness,
       profile: profile ? (profile as unknown as Record<string, unknown>) : null,
     };
+  }
+
+  private parseChannelInput(input: string): { type: 'jid' | 'invite'; key: string } {
+    const trimmed = input.trim();
+    if (trimmed.endsWith('@newsletter')) {
+      return { type: 'jid', key: trimmed };
+    }
+    const urlMatch = trimmed.match(/whatsapp\.com\/channel\/([A-Za-z0-9_-]+)/i);
+    if (urlMatch) {
+      return { type: 'invite', key: urlMatch[1] };
+    }
+    if (/^\d+$/.test(trimmed)) {
+      return { type: 'jid', key: `${trimmed}@newsletter` };
+    }
+    return { type: 'invite', key: trimmed };
+  }
+
+  public async getChannelInfo(channelOrInvite: string): Promise<Record<string, unknown>> {
+    const sock = this.requireConnected();
+    const parsed = this.parseChannelInput(channelOrInvite);
+    const meta = await sock.newsletterMetadata(parsed.type, parsed.key);
+    if (!meta) {
+      throw new Error(`Channel not found: ${channelOrInvite}`);
+    }
+    const jid = meta.id;
+    const name =
+      (meta as unknown as { name?: string; thread_metadata?: { name?: { text?: string } } }).name ||
+      (meta as unknown as { thread_metadata?: { name?: { text?: string } } }).thread_metadata?.name?.text ||
+      jid;
+
+    this.store.upsertChat({
+      jid,
+      name,
+      chat_type: 'channel',
+    });
+
+    sock.subscribeNewsletterUpdates(jid).catch(() => {});
+
+    return meta as unknown as Record<string, unknown>;
+  }
+
+  public async getChannelMessages(
+    channelOrInvite: string,
+    count = 20
+  ): Promise<{ channelJid: string; count: number; messages: Array<{ id: string; timestamp: number; text: string; type: string }> }> {
+    const sock = this.requireConnected();
+    const parsed = this.parseChannelInput(channelOrInvite);
+    let channelJid = parsed.key;
+    if (parsed.type === 'invite') {
+      const meta = await this.getChannelInfo(channelOrInvite);
+      channelJid = String(meta.id || '');
+      if (!channelJid) throw new Error(`Could not resolve channel JID from invite: ${channelOrInvite}`);
+    }
+
+    const safeCount = Math.max(1, Math.min(count, 50));
+    const node = await sock.newsletterFetchMessages(channelJid, safeCount, 0, 0);
+    const parsedMessages: Array<{ id: string; timestamp: number; text: string; type: string }> = [];
+
+    const collectNodes = (n: unknown): void => {
+      if (!n || typeof n !== 'object') return;
+      if (Array.isArray(n)) {
+        for (const item of n) collectNodes(item);
+        return;
+      }
+      const bin = n as { tag?: string; attrs?: Record<string, string>; content?: unknown };
+      if (bin.tag === 'message' && bin.attrs) {
+        const id = bin.attrs.server_id || bin.attrs.id || `ch_${Date.now()}_${parsedMessages.length}`;
+        const tsSec = Number(bin.attrs.t || 0);
+        const timestamp = tsSec > 1e12 ? tsSec : tsSec * 1000;
+        let text = '';
+        let type = bin.attrs.type || 'channel_post';
+
+        // Extract readable text from protobuf payload or child plaintext nodes if present
+        const findText = (c: unknown): void => {
+          if (!c) return;
+          if (typeof c === 'string') {
+            if (c.trim()) text = text ? `${text} ${c.trim()}` : c.trim();
+            return;
+          }
+          if (Buffer.isBuffer(c) || c instanceof Uint8Array) {
+            const raw = Buffer.from(c).toString('utf8');
+            const printable = raw.replace(/[^\x20-\x7E\n\u00A0-\uFFFF]+/g, ' ').replace(/\s+/g, ' ').trim();
+            if (printable.length > text.length) text = printable;
+            return;
+          }
+          if (Array.isArray(c)) {
+            for (const item of c) findText(item);
+            return;
+          }
+          if (typeof c === 'object') {
+            const child = c as { tag?: string; attrs?: Record<string, string>; content?: unknown };
+            if (child.tag === 'plaintext' || child.tag === 'body' || child.tag === 'caption') {
+              findText(child.content);
+            } else if (child.content) {
+              findText(child.content);
+            }
+          }
+        };
+        findText(bin.content);
+
+        parsedMessages.push({
+          id: `${channelJid}:${id}`,
+          timestamp: timestamp || Date.now(),
+          text: text || `[${type}]`,
+          type,
+        });
+
+        this.store.saveMessage({
+          id: `${channelJid}:${id}`,
+          chat_jid: channelJid,
+          sender_jid: channelJid,
+          sender_name: this.store.resolveDisplayName(channelJid),
+          from_me: 0,
+          timestamp: timestamp || Date.now(),
+          message_type: type,
+          text: text || `[${type}]`,
+          quoted_id: null,
+          sticker_id: null,
+        });
+        return;
+      }
+      if (bin.content) collectNodes(bin.content);
+    };
+
+    collectNodes(node);
+    parsedMessages.sort((a, b) => b.timestamp - a.timestamp);
+
+    return { channelJid, count: parsedMessages.length, messages: parsedMessages };
   }
 
   public async shutdown(): Promise<void> {

@@ -158,7 +158,24 @@ async function main(): Promise<void> {
     }
   }
 
-  const wa = new WhatsAppClient({ authDir, dataDir });
+  const wa = new WhatsAppClient({
+    authDir,
+    dataDir,
+    onConnected: () => {
+      if (!backup) return;
+      // Save newly synced messages quickly after reconnect so short wake windows persist them.
+      setTimeout(() => {
+        backup
+          .backup(() => wa.store.checkpoint(), false)
+          .then((res) => {
+            if (res.uploaded) {
+              console.error(`[whatsapp-mcp] Post-connect backup synced (${res.bytes} bytes).`);
+            }
+          })
+          .catch((err) => console.error('[whatsapp-mcp] Post-connect backup failed:', err));
+      }, 20_000);
+    },
+  });
 
   if (backup) {
     const syncIntervalMs = Number(process.env.BACKUP_INTERVAL_MS || 180_000);
@@ -210,7 +227,7 @@ async function main(): Promise<void> {
       if (url.pathname === '/health' && req.method === 'GET') {
         const status = wa.getStatus();
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: true, state: status.state, baileys: '7.2.2', backup: 'utf8' }));
+        res.end(JSON.stringify({ ok: true, state: status.state, baileys: '7.2.2', backup: 'utf8', channels: true }));
         return;
       }
 

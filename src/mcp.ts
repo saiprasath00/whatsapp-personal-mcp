@@ -61,9 +61,9 @@ export function createWhatsAppMcpServer(wa: WhatsAppClient, backup?: EncryptedHf
 
   server.tool(
     'list_chats',
-    'List recent WhatsApp chats. Filter by personal, business, group, or all.',
+    'List recent WhatsApp chats. Filter by personal, business, group, channel, or all.',
     {
-      type: z.enum(['all', 'personal', 'business', 'group']).default('all'),
+      type: z.enum(['all', 'personal', 'business', 'group', 'channel']).default('all'),
       limit: z.number().int().min(1).max(200).default(30),
     },
     async ({ type, limit }) => {
@@ -95,10 +95,10 @@ export function createWhatsAppMcpServer(wa: WhatsAppClient, backup?: EncryptedHf
 
   server.tool(
     'search_messages',
-    'Search stored WhatsApp messages across personal, business, or group chats.',
+    'Search stored WhatsApp messages across personal, business, group, or channel chats.',
     {
       query: z.string().min(1),
-      chatType: z.enum(['all', 'personal', 'business', 'group']).default('all'),
+      chatType: z.enum(['all', 'personal', 'business', 'group', 'channel']).default('all'),
       limit: z.number().int().min(1).max(100).default(30),
     },
     async ({ query, chatType, limit }) => {
@@ -259,6 +259,35 @@ export function createWhatsAppMcpServer(wa: WhatsAppClient, backup?: EncryptedHf
       const info = await wa.getBusinessProfile(target);
       return {
         content: [{ type: 'text', text: JSON.stringify(info, null, 2) }],
+      };
+    }
+  );
+
+  server.tool(
+    'get_channel_info',
+    'Fetch metadata for a WhatsApp Channel by @newsletter JID or channel invite URL (https://whatsapp.com/channel/...) and register it in local chats.',
+    {
+      channel: z.string().describe('Channel JID (...@newsletter) or invite link (https://whatsapp.com/channel/...).'),
+    },
+    async ({ channel }) => {
+      const info = await wa.getChannelInfo(channel);
+      return {
+        content: [{ type: 'text', text: JSON.stringify(info, null, 2) }],
+      };
+    }
+  );
+
+  server.tool(
+    'get_channel_messages',
+    'Fetch recent posts/messages from a WhatsApp Channel by @newsletter JID or channel invite URL.',
+    {
+      channel: z.string().describe('Channel JID (...@newsletter) or invite link (https://whatsapp.com/channel/...).'),
+      count: z.number().int().min(1).max(50).default(20),
+    },
+    async ({ channel, count }) => {
+      const result = await wa.getChannelMessages(channel, count);
+      return {
+        content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
       };
     }
   );

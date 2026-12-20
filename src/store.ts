@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 
-export type ChatType = 'personal' | 'business' | 'group';
+export type ChatType = 'personal' | 'business' | 'group' | 'channel';
 
 export interface ChatRecord {
   jid: string;
@@ -120,6 +120,7 @@ export class LocalStore {
       CREATE INDEX IF NOT EXISTS idx_messages_chat_ts ON messages(chat_jid, timestamp DESC);
       CREATE INDEX IF NOT EXISTS idx_chats_ts ON chats(last_message_ts DESC);
       CREATE INDEX IF NOT EXISTS idx_chats_type ON chats(chat_type);
+      UPDATE chats SET chat_type = 'channel' WHERE jid LIKE '%@newsletter' AND chat_type != 'channel';
     `);
   }
 
@@ -171,6 +172,7 @@ export class LocalStore {
   }
 
   public inferChatType(jid: string, explicitBusiness = false): ChatType {
+    if (jid.endsWith('@newsletter')) return 'channel';
     if (jid.endsWith('@g.us')) return 'group';
     if (explicitBusiness) return 'business';
     const contact = this.getContact(jid);
@@ -197,6 +199,7 @@ export class LocalStore {
       ON CONFLICT(jid) DO UPDATE SET
         name = CASE WHEN excluded.name != '' AND excluded.name != excluded.jid THEN excluded.name ELSE chats.name END,
         chat_type = CASE
+          WHEN chats.jid LIKE '%@newsletter' THEN 'channel'
           WHEN chats.jid LIKE '%@g.us' THEN 'group'
           WHEN excluded.is_business = 1 OR chats.is_business = 1 THEN 'business'
           ELSE excluded.chat_type
